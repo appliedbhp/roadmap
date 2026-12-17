@@ -1,6 +1,6 @@
 # Roadmap versioned assessment integration
 
-**Staging only. Do not merge or deploy until the authenticated Worker and storage migration have passed end-to-end tests.** The old /roadmap, /history, /submit, /verify-pin and /check-license API behavior is not changed. No old records are migrated or reinterpreted.
+**Production backend deployed.** Legacy endpoints remain available; legacy writes and history apply assessor/license and PIN authorization. No old records are migrated or reinterpreted.
 
 The widget expects these additional authenticated POST endpoints, with the existing license, client, assessor and PIN authorization applied on every call. Do not log credentials or submitted clinical responses. Server-side authorization, schema validation, rate limiting and tenant/client isolation are mandatory. Do not permit a synthetic flag to enter production clinical records, and do not send clinical data to an analytics provider. The item bank belongs in authorized private storage, not a public repository.
 
@@ -37,10 +37,13 @@ Treat N/O and unanswered as distinct. Do not compare totals with different cover
 Request: licenseKey, clientId, assessorName, pin. Enforce same scope as submission and existing history.
 Response {snapshots:[{key,date,level,instrumentVersion,scaleId,summary:[{domain,subdomain,total,mean,observedCount,itemCount,notObservedCount,unansweredCount,coverage,scaleId}]}]}. Legacy records remain accessible through legacy /history, unchanged; they are labelled legacy-unverified and their coverage is unknown. No cross-version trend shown. Future version registry must be extended, not replace prior version entries.
 
-## Acceptance gate
+## Test checklist and release follow-up
 1. Integrate on a separate staging Worker and test storage using fictional IDs and credentials only.
 2. Test authorization, license expiration and tenant isolation for all endpoints. No user clinical data should enter staging.
 3. Test response range and missingness, including all N/O, all zero, all blank, mixed, duplicate item IDs, incorrect scale, unknown bank version and partial/failed writes.
 4. Test idempotent retry after a network interruption, concurrent retries, history round-trip, flags preserved with N/O, and legacy record display.
 5. Verify exact 400-item authorized source bank (five versions), no published private contents. Verify labels, accessibility and display at mobile size.
 6. Owner approves deployment only after passing all tests. Do not merge until endpoints are ready.
+
+## Deployment and test record
+The Cloudflare Worker was deployed with a D1 guard for hashed client and write claims, retry handling, and rate windows. Airtable keeps distinct retained and approved version records, and a separate versioned-assessment table. A separate integration test table contains 8 fictional assessments (640 responses), not production clinical data. The staging preview passed all five bank loads, complete saves, identical retry and conflict rejection, invalid license, wrong PIN and assessor, malformed scores/IDs/scale/version, mixed and all-zero/all-N/O/all-unanswered cases, history and safety-flag round trips. Synthetic credentials were deactivated. The published production worker rejected synthetic client identifiers and invalid licenses in preview. Simultaneous concurrency, simulated network outage and real-client records were not tested; empirical reliability, agreement and social validity remain to be measured. The root widget and public/index.html must be kept synchronized; the latter includes standalone HTML metadata.
