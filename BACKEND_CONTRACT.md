@@ -4,14 +4,23 @@
 
 The widget expects these additional authenticated POST endpoints, with the existing license, client, assessor and PIN authorization applied on every call. Do not log credentials or submitted clinical responses. Server-side authorization, schema validation, rate limiting and tenant/client isolation are mandatory. Do not permit a synthetic flag to enter production clinical records, and do not send clinical data to an analytics provider. The item bank belongs in authorized private storage, not a public repository.
 
-## Instrument registry
+## Retained previous instrument registry (read only; never overwrite)
 - Elementary / elementary-v3.0 / school-v3-0-3
 - Middle School / middle-v3.0 / school-v3-0-3
 - High School / high-v3.0 / school-v3-0-3
 - Preschool / preschool-review-2026-09 / preschool-draft-0-2
 - Adult / adult-review-2026-09 / adult-draft-0-2
 
-Each version and item ID is immutable. For new wording, create a new version and preserve old item text. Never reinterpret score 0 from legacy-frequency-1-5 (N/A) as zero on a newer scale. Do not roll out preschool/adult beyond the intended draft scope until owner approval.
+Each version and item ID is immutable. For new wording, create a new version and preserve old item text. Never reinterpret score 0 from legacy-frequency-1-5 (N/A) as zero on a newer scale. The owner approved the proposed item wording and publication. Approval does not represent empirical validation or waive the integration acceptance gate.
+
+## Approved active release registry
+- Elementary / elementary-v3.1 / school-v3-0-3
+- Middle School / middle-v3.1 / school-v3-0-3
+- High School / high-v3.1 / school-v3-0-3
+- Preschool / preschool-review-next / preschool-draft-0-2
+- Adult / adult-review-next / adult-draft-0-2
+
+Use the private approved bank for new assessments. Serve current and historical versions from immutable version-specific storage; never substitute the old wording under the new version ID.
 
 ## POST /roadmap-versioned
 Request: licenseKey, clientId, assessorName, pin, level, instrumentVersion.
