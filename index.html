@@ -359,6 +359,7 @@ let lastSummary = [];
 let activeInstrument = null;
 let lastResponses = [];
 let pendingRecord = null;
+let pendingPayload = null;
 let activeContext = null;
 // Roadmap rating policies: response status is separate from numeric performance.
 // No cross-version comparison or conversion is implied.
@@ -635,7 +636,7 @@ async function loadAssessment() {
     roadmapItems=requireVersionedBank(bank,level,form);
     activeInstrument={level,instrumentVersion:form.version,scaleId:form.scaleId};
     activeContext={respondentRole,setting};
-    lastResponses=[];lastSummary=[];pendingRecord=null;
+    lastResponses=[];lastSummary=[];pendingRecord=null;pendingPayload=null;
 
     setStatus("status", "", null);
     renderForm();
@@ -739,6 +740,7 @@ function reviewAssessment() {
 }
 
 function backToForm() {
+  if (pendingPayload) { alert("A submission is already pending. Retry from this review screen with the original assessment ID and responses."); return; }
   document.getElementById("review").classList.remove("active");
   document.getElementById("assessment").classList.add("active");
 }
@@ -749,13 +751,14 @@ async function submitAssessment() {
  if(!pendingRecord)pendingRecord=crypto.randomUUID();
  const btn=document.querySelector("#review button[onclick='submitAssessment()']");
  if(btn)btn.disabled=true;
- const today=new Date().toISOString().slice(0,10);
+ if(!pendingPayload)pendingPayload={licenseKey,clientId,assessorName,pin,assessmentRecord:pendingRecord,today:new Date().toISOString().slice(0,10),...activeInstrument,...activeContext,items:lastResponses.map(r=>({...r}))};
+ const today=pendingPayload.today;
  setStatus("submitStatus","Submitting versioned results...","loading");
  try{
-  const response=await versionedRequest("/submit-versioned",{licenseKey,clientId,assessorName,pin,assessmentRecord:pendingRecord,today,...activeInstrument,...activeContext,items:lastResponses});
+  const response=await versionedRequest("/submit-versioned",pendingPayload);
   if(response.saved!==true||response.assessmentRecord!==pendingRecord||response.instrumentVersion!==activeInstrument.instrumentVersion||response.persistedItemCount!==80)throw new Error("No verified item-level persistence receipt; retain this request ID for retry.");
-  setStatus("submitStatus","Saved versioned assessment with 80 item records.","success");
-  await showResults(licenseKey,clientId,assessorName,pin,activeInstrument.level,pendingRecord,today);
+  setStatus("submitStatus","Saved versioned assessment with 80 item responses.","success");
+  await showResults(pendingPayload.licenseKey,pendingPayload.clientId,pendingPayload.assessorName,pendingPayload.pin,activeInstrument.level,pendingRecord,today);
  }catch(e){setStatus("submitStatus",escapeAttr(e.message)+" Retry uses the same assessment ID; do not create another record.","error");}
  finally{if(btn)btn.disabled=false;}
 }
