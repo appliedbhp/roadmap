@@ -392,12 +392,34 @@ function summarizeRoadmapResponses(raws, scaleId) {
   };
 }
 
-const ROADMAP_FORMS = {
+const ROADMAP_PREVIOUS_FORMS = {
   "Elementary": {version:"elementary-v3.0",scaleId:"school-v3-0-3"},
   "Middle School": {version:"middle-v3.0",scaleId:"school-v3-0-3"},
   "High School": {version:"high-v3.0",scaleId:"school-v3-0-3"},
   "Preschool": {version:"preschool-review-2026-09",scaleId:"preschool-draft-0-2"},
   "Adult": {version:"adult-review-2026-09",scaleId:"adult-draft-0-2"}
+};
+const ROADMAP_FORMS = {
+  "Elementary": {
+    "version": "elementary-v3.1",
+    "scaleId": "school-v3-0-3"
+  },
+  "Middle School": {
+    "version": "middle-v3.1",
+    "scaleId": "school-v3-0-3"
+  },
+  "High School": {
+    "version": "high-v3.1",
+    "scaleId": "school-v3-0-3"
+  },
+  "Preschool": {
+    "version": "preschool-review-next",
+    "scaleId": "preschool-draft-0-2"
+  },
+  "Adult": {
+    "version": "adult-review-next",
+    "scaleId": "adult-draft-0-2"
+  }
 };
 const ANCHORS = {
  "school-v3-0-3": ["Not yet demonstrated despite opportunity","Emerging — inconsistent or substantial prompting","Developing with support — familiar situations or some settings","Established — independent and consistent in most relevant situations"],
@@ -777,8 +799,8 @@ async function getVersionedHistory(auth) {
  const response=await versionedRequest("/history-versioned",auth);
  if(!Array.isArray(response.snapshots))throw new Error("Invalid history response.");
  return response.snapshots.map(s=>{
-  const form=ROADMAP_FORMS[s.level];
-  if(!form || s.instrumentVersion!==form.version || s.scaleId!==form.scaleId || !Array.isArray(s.summary))throw new Error("Unrecognized versioned historical record.");
+  const forms=[ROADMAP_FORMS[s.level],ROADMAP_PREVIOUS_FORMS[s.level]].filter(Boolean);
+  if(!forms.some(form=>s.instrumentVersion===form.version && s.scaleId===form.scaleId) || !Array.isArray(s.summary))throw new Error("Unrecognized versioned historical record.");
   return {...s,summary:s.summary.map(x=>({...x}))};
  });
 }
