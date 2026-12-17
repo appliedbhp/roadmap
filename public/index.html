@@ -1,0 +1,1124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Roadmap Assessment</title></head><body style="margin:0">
+<!-- Roadmap Assessment widget — paste this whole block into a page/embed.
+     All CSS is scoped under .rmaw-root so it won't leak onto the host site.
+     License Key field gates access (separate from the per-client PIN): the
+     license proves the assessor's subscription is active; the PIN proves
+     the assessor/client pair can see that one client's data. The license
+     key is cached in this browser (localStorage) once it checks out, and
+     silently re-validated on load so a lapsed/deactivated key clears itself
+     instead of staying stuck. Talks to the Worker over /roadmap,
+     /check-license, /verify-pin, /history, /submit. -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+<style>
+  .rmaw-root {
+    --primary: #3b6df0;
+    --primary-dark: #2c54c4;
+    --bg: #f3f5fa;
+    --card: #ffffff;
+    --border: #e3e6ee;
+    --text: #1f2430;
+    --muted: #6b7280;
+    --radius: 12px;
+    font-family: -apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 36px 16px 80px;
+  }
+  .rmaw-root * { box-sizing: border-box; }
+  .rmaw-root .page { max-width: 920px; margin: 0 auto; }
+  .rmaw-root .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px 32px;
+    box-shadow: 0 2px 10px rgba(20, 25, 40, 0.04);
+  }
+  .rmaw-root h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 24px; }
+  .rmaw-root h2 { font-size: 18px; font-weight: 700; margin: 0 0 14px; }
+  .rmaw-root h3 { font-size: 15px; font-weight: 700; color: var(--text); margin: 0 0 10px; }
+  .rmaw-root .row { margin-bottom: 16px; }
+  .rmaw-root label { display: block; font-weight: 600; font-size: 13px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.03em; }
+  .rmaw-root input, .rmaw-root select {
+    width: 100%;
+    max-width: 320px;
+    padding: 10px 12px;
+    font-size: 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fbfcfe;
+    color: var(--text);
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .rmaw-root input:focus, .rmaw-root select:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(59, 109, 240, 0.15);
+    background: #fff;
+  }
+  .rmaw-root input.pin { letter-spacing: 0.3em; font-weight: 600; max-width: 140px; -webkit-text-security: disc; text-security: disc; }
+  .rmaw-root input[type="checkbox"] { width: auto; max-width: none; margin: 0; }
+  .rmaw-root .checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+  .rmaw-root .checkbox-row label { margin: 0; text-transform: none; font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; }
+  .rmaw-root .field-hint {
+    display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; color: var(--muted);
+    margin: -10px 0 14px; line-height: 1.4;
+  }
+  .rmaw-root .field-hint i { margin-top: 1px; flex-shrink: 0; color: #c4291f; }
+  .rmaw-root button {
+    padding: 10px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    background: var(--primary);
+    color: #fff;
+    transition: background 0.15s, transform 0.05s;
+  }
+  .rmaw-root button:hover { background: var(--primary-dark); }
+  .rmaw-root button:active { transform: scale(0.98); }
+  .rmaw-root button:disabled { opacity: 0.35; cursor: not-allowed; }
+  .rmaw-root button.secondary { background: #fff; color: var(--text); border: 1px solid var(--border); }
+  .rmaw-root button.secondary:hover { background: #f5f6fa; }
+  .rmaw-root .btn-row { display: flex; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
+  .rmaw-root .domain { margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .rmaw-root .domain h2 { color: var(--primary-dark); }
+  .rmaw-root .subdomain { margin-top: 18px; }
+  .rmaw-root .subdomain h3 { color: var(--muted); font-weight: 700; text-transform: uppercase; font-size: 12px; letter-spacing: 0.04em; }
+  .rmaw-root .item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 0; border-bottom: 1px solid var(--border); gap: 14px;
+  }
+  .rmaw-root .item span { flex: 1; font-size: 14px; }
+  .rmaw-root .pills { display: flex; gap: 6px; flex-shrink: 0; }
+  .rmaw-root .pill {
+    width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border);
+    background: #fff; font-size: 13px; font-weight: 600; color: var(--muted);
+    cursor: pointer; padding: 0; transition: all 0.12s;
+  }
+  .rmaw-root .pill:hover { border-color: var(--primary); color: var(--primary); }
+  .rmaw-root .pill.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .rmaw-root #status, .rmaw-root #lookupStatus, .rmaw-root #submitStatus { margin-top: 14px; }
+  .rmaw-root .alert { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+  .rmaw-root .alert i { font-size: 16px; flex-shrink: 0; }
+  .rmaw-root .alert-error { background: #fdecea; color: #c4291f; }
+  .rmaw-root .alert-success { background: #eaf7ea; color: #1a7d1a; }
+  .rmaw-root .alert-info { background: #eef2ff; color: var(--primary-dark); }
+  .rmaw-root .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 14px 0 22px; }
+  .rmaw-root .stat-card { background: #f7f8fc; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; align-items: center; gap: 10px; }
+  .rmaw-root .stat-card i { font-size: 18px; color: var(--primary); flex-shrink: 0; }
+  .rmaw-root .stat-card .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .rmaw-root .stat-card .stat-value { font-weight: 700; font-size: 14px; word-break: break-word; }
+  .rmaw-root .icon-btn { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0; }
+  .rmaw-root .section-title i { color: var(--primary); font-size: 16px; }
+  .rmaw-root h1 i, .rmaw-root h2 i { color: var(--primary); margin-right: 8px; }
+  .rmaw-root .summary-table { border-collapse: collapse; margin-top: 10px; width: 100%; font-size: 13px; }
+  .rmaw-root .summary-table th, .rmaw-root .summary-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+  .rmaw-root .summary-table th { background: #f7f8fc; font-weight: 700; color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: 0.03em; }
+  .rmaw-root #intake, .rmaw-root #assessment, .rmaw-root #review, .rmaw-root #results { display: none; }
+  .rmaw-root #intake.active, .rmaw-root #assessment.active, .rmaw-root #review.active, .rmaw-root #results.active { display: block; }
+  .rmaw-root .results-header div { font-size: 14px; margin-bottom: 3px; }
+  .rmaw-root .trend-up { color: #1a7d1a; font-weight: 700; }
+  .rmaw-root .trend-down { color: #c4291f; font-weight: 700; }
+  .rmaw-root .trend-flat { color: #9aa0ab; }
+  .rmaw-root .scale-legend {
+    position: sticky; top: 16px; background: #fbfcff; border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px 18px; margin-bottom: 22px; font-size: 13px;
+    z-index: 50; box-shadow: 0 6px 16px rgba(20, 25, 40, 0.08);
+  }
+  .rmaw-root .scale-legend strong { font-size: 13px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--primary-dark); }
+  .rmaw-root .scale-legend table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  .rmaw-root .scale-legend td { padding: 3px 6px; vertical-align: top; }
+  .rmaw-root .scale-legend td.num { font-weight: 700; width: 20px; color: var(--primary-dark); }
+  .rmaw-root .scale-legend td.label { font-weight: 600; width: 90px; }
+  .rmaw-root .divider { margin: 30px 0; border-top: 1px dashed var(--border); }
+  .rmaw-root .chart-wrap {
+    max-width: 560px; margin: 16px auto; position: relative; height: 320px;
+    background: #fbfcff; border: 1px solid var(--border); border-radius: var(--radius); padding: 16px;
+  }
+  .rmaw-root .chart-wrap.wide { max-width: 100%; height: 340px; }
+  .rmaw-root .chart-wrap canvas { width: 100% !important; height: 100% !important; }
+  .rmaw-root .domain-legend { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; font-size: 12px; margin-top: 8px; color: var(--muted); }
+  .rmaw-root .domain-legend span.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+  .rmaw-root .carousel-nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 14px 0; font-size: 13px; }
+  .rmaw-root .carousel-nav button { padding: 7px 14px; }
+  .rmaw-root #lookupResults { margin-top: 20px; }
+  .rmaw-root .section-title { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .rmaw-root .section-title::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  @media print {
+    .rmaw-root .no-print { display: none !important; }
+    .rmaw-root { background: #fff; padding: 0; font-size: 12px; }
+    .rmaw-root .page { max-width: 100%; }
+    .rmaw-root .card { box-shadow: none; border: none; padding: 0; }
+    .rmaw-root #results { display: block !important; }
+    .rmaw-root .scale-legend { position: static; box-shadow: none; }
+    .rmaw-root .stat-grid { grid-template-columns: repeat(3, 1fr) !important; gap: 8px; page-break-inside: avoid; }
+    .rmaw-root .stat-card { background: #f7f8fc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; padding: 8px 10px; }
+    .rmaw-root .chart-wrap { height: 280px; page-break-inside: avoid; break-inside: avoid; box-shadow: none; }
+    .rmaw-root .chart-wrap.wide { height: 260px; }
+    .rmaw-root .section-title, .rmaw-root .domain-legend { page-break-inside: avoid; break-inside: avoid; }
+    .rmaw-root .summary-table { page-break-inside: auto; font-size: 11px; }
+    .rmaw-root .summary-table tr { page-break-inside: avoid; break-inside: avoid; }
+    .rmaw-root h1, .rmaw-root h2, .rmaw-root h3 { page-break-after: avoid; }
+  }
+</style>
+
+<div class="rmaw-root">
+<!-- Decoy fields: some browsers/password managers latch onto the first
+     username/password-looking inputs on the page and try to autofill or
+     offer to save credentials into them. These absorb that targeting so
+     it doesn't land on the real numeric PIN fields below. -->
+<input type="text" name="username" autocomplete="username" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" tabindex="-1" aria-hidden="true">
+<input type="password" name="password" autocomplete="new-password" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" tabindex="-1" aria-hidden="true">
+<div class="page">
+
+<div id="intake" class="card active">
+  <h1><i class="bi bi-signpost-split-fill"></i>Roadmap Assessment</h1>
+
+  <h2><i class="bi bi-clipboard2-plus-fill"></i>Start New Assessment</h2>
+  <div class="row">
+    <label>License Key</label>
+    <input id="licenseKey" type="text" placeholder="Your subscription license key">
+  </div>
+  <div class="row">
+    <label>Client ID</label>
+    <input id="clientId" type="text" placeholder="e.g. C-1042">
+  </div>
+  <div class="field-hint"><i class="bi bi-exclamation-triangle-fill"></i> Do not use a medical record number (MRN), the client's full name, or an email address as the Client ID. Use a de-identified code instead (e.g., C-1042).</div>
+  <div class="row">
+    <label>Assessor Name</label>
+    <input id="assessorName" type="text" placeholder="Your name">
+  </div>
+  <div class="checkbox-row">
+    <input type="checkbox" id="isNewClient" onchange="toggleConfirmPin()">
+    <label for="isNewClient">This is a new client &mdash; set up their PIN</label>
+  </div>
+  <div class="row">
+    <label>5-Digit PIN</label>
+    <input id="startPin" name="rmaw_pin_start" class="pin" type="text" inputmode="numeric" pattern="\d*" maxlength="5" placeholder="•••••" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true">
+  </div>
+  <div class="row" id="confirmPinRow" style="display:none;">
+    <label>Confirm PIN</label>
+    <input id="startPinConfirm" name="rmaw_pin_confirm" class="pin" type="text" inputmode="numeric" pattern="\d*" maxlength="5" placeholder="•••••" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true">
+  </div>
+  <div class="row">
+    <label>Level</label>
+    <select id="level">
+      <option value="Preschool">Preschool</option>
+      <option value="Elementary">Elementary</option>
+      <option value="Middle School">Middle School</option>
+      <option value="High School">High School</option>
+      <option value="Adult">Adult</option>
+    </select>
+  </div>
+  <div class="row"><label for="respondentRole">Respondent role</label>
+    <select id="respondentRole" required><option value="">Select role</option><option value="parent">Parent / caregiver</option><option value="clinician">Clinician</option><option value="educator">Educator</option><option value="self">Self-report</option><option value="other">Other informant</option></select>
+  </div>
+  <div class="row"><label for="assessmentSetting">Observation setting</label>
+    <select id="assessmentSetting" required><option value="">Select setting</option><option value="home">Home</option><option value="school">School</option><option value="clinic">Clinic</option><option value="work">Work / learning</option><option value="community">Community</option><option value="mixed">Multiple settings</option></select>
+  </div>
+  <button onclick="loadAssessment()"><i class="bi bi-play-fill"></i> Start New Assessment</button>
+  <div id="status"></div>
+
+  <div class="divider"></div>
+
+  <h2><i class="bi bi-search"></i>View Existing Client Records</h2>
+  <div class="row">
+    <label>License Key</label>
+    <input id="lookupLicenseKey" type="text" placeholder="Your subscription license key">
+  </div>
+  <div class="row">
+    <label>Client ID</label>
+    <input id="lookupClientId" type="text" placeholder="e.g. C-1042">
+  </div>
+  <div class="field-hint"><i class="bi bi-exclamation-triangle-fill"></i> Do not use a medical record number (MRN), the client's full name, or an email address as the Client ID.</div>
+  <div class="row">
+    <label>Assessor Name</label>
+    <input id="lookupAssessorName" type="text" placeholder="Must match the name used at assessment">
+  </div>
+  <div class="row">
+    <label>5-Digit PIN</label>
+    <input id="lookupPin" name="rmaw_pin_lookup" class="pin" type="text" inputmode="numeric" pattern="\d*" maxlength="5" placeholder="•••••" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true">
+  </div>
+  <button onclick="lookupClient()"><i class="bi bi-search"></i> Look Up</button>
+  <div id="lookupStatus"></div>
+  <div id="lookupResults"></div>
+</div>
+
+<div id="assessment" class="card">
+  <div class="scale-legend no-print">
+    <strong><i class="bi bi-info-circle-fill"></i> Rating Scale</strong>
+    <div id="ratingScaleDetails"></div>
+    <p>Rate recent representative opportunities. N/O is insufficient opportunity or information, not a score. Use ordinary access accommodations; document outside prompting separately. Physical and social safety flags are not performance scores.</p>
+
+  </div>
+  <div id="formBody"></div>
+  <div class="btn-row">
+    <button onclick="reviewAssessment()"><i class="bi bi-clipboard2-check-fill"></i> Review &amp; Submit</button>
+  </div>
+</div>
+
+<div id="review" class="card">
+  <h2><i class="bi bi-clipboard2-data-fill"></i>Review Scores</h2>
+  <table class="summary-table">
+    <thead><tr><th>Domain</th><th>Subdomain</th><th>Observed total</th><th>Mean</th><th>Coverage</th><th>N/O</th><th>Unanswered</th></tr></thead>
+    <tbody id="reviewBody"></tbody>
+  </table>
+  <div class="btn-row no-print">
+    <button class="secondary" onclick="backToForm()"><i class="bi bi-arrow-left"></i> Back</button>
+    <button onclick="submitAssessment()"><i class="bi bi-cloud-upload-fill"></i> Submit to Airtable</button>
+  </div>
+  <div id="submitStatus"></div>
+  <p>Only versioned records with verified item-level storage can be submitted. Scores with missing opportunities have limited comparability.</p>
+</div>
+
+<div id="results" class="card">
+  <div class="results-header">
+    <h1><i class="bi bi-clipboard2-pulse-fill"></i>Assessment Results</h1>
+    <div id="resultsMeta" class="stat-grid"></div>
+  </div>
+
+  <div class="section-title"><h3><i class="bi bi-pie-chart-fill"></i> Domain / Subdomain Wheel</h3></div>
+  <div id="currentNav" class="carousel-nav no-print"></div>
+  <div class="chart-wrap"><canvas id="currentWheel"></canvas></div>
+  <div id="currentWheelLegend" class="domain-legend"></div>
+
+  <div class="section-title"><h3><i class="bi bi-bar-chart-fill"></i> Subdomain means (selected scale)</h3></div>
+  <div class="chart-wrap wide"><canvas id="currentBar"></canvas></div>
+
+  <div class="section-title"><h3><i class="bi bi-table"></i> This Assessment</h3></div>
+  <table class="summary-table">
+    <thead><tr><th>Domain</th><th>Subdomain</th><th>Observed total</th><th>Mean</th><th>Coverage</th><th>N/O</th><th>Unanswered</th></tr></thead>
+    <tbody id="resultsCurrentBody"></tbody>
+  </table>
+
+  <div id="comparisonSection"></div>
+
+  <div class="btn-row no-print" style="margin-top:20px;">
+    <button onclick="window.print()"><i class="bi bi-printer-fill"></i> Print to PDF</button>
+  </div>
+</div>
+
+</div>
+</div>
+
+<script>
+// All Airtable access goes through this Cloudflare Worker — it holds the
+// Airtable tokens server-side and enforces license + per-client PIN
+// verification before any history read or write. See airtable-roadmap-proxy.js
+// for the Worker source.
+const WORKER_URL = "https://roadmap-assessment-proxy.ryankbb.workers.dev";
+
+const EMAIL_RE = /\S+@\S+\.\S+/;
+
+const DOMAIN_PALETTE = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1", "#ff9da7"];
+const domainColorMap = {};
+function colorForDomain(domain) {
+  if (!domainColorMap[domain]) {
+    domainColorMap[domain] = DOMAIN_PALETTE[Object.keys(domainColorMap).length % DOMAIN_PALETTE.length];
+  }
+  return domainColorMap[domain];
+}
+function hexToRgba(hex, alpha) {
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+function formatDate(d) {
+  return d ? String(d).slice(0, 10) : "";
+}
+
+if (typeof Chart !== "undefined") {
+  Chart.defaults.font.family = "-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif";
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = "#4b5168";
+  Chart.defaults.borderColor = "#e7e9f0";
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.boxWidth = 8;
+}
+window.addEventListener("beforeprint", () => {
+  Object.values(chartInstances).forEach(c => { c.resize(); c.update(); });
+});
+
+const STATUS_ICONS = { error: "exclamation-triangle-fill", success: "check-circle-fill", info: "info-circle-fill", loading: "arrow-repeat" };
+function setStatus(id, msg, type) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!msg) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="alert alert-${type === "loading" ? "info" : type}"><i class="bi bi-${STATUS_ICONS[type] || "info-circle-fill"}"></i><span>${msg}</span></div>`;
+}
+
+const chartInstances = {};
+function destroyChart(id) {
+  if (chartInstances[id]) { chartInstances[id].destroy(); delete chartInstances[id]; }
+}
+
+let roadmapItems = [];
+let domainOrder = [];
+let lastSummary = [];
+let activeInstrument = null;
+let lastResponses = [];
+let pendingRecord = null;
+let pendingPayload = null;
+let activeContext = null;
+// Roadmap rating policies: response status is separate from numeric performance.
+// No cross-version comparison or conversion is implied.
+const ROADMAP_SCALES = Object.freeze({
+  'legacy-frequency-1-5': {min:1,max:5,legacyNA:0},
+  'school-v3-0-3': {min:0,max:3},
+  'preschool-draft-0-2': {min:0,max:2},
+  'adult-draft-0-2': {min:0,max:2}
+});
+function normalizeRoadmapResponse(raw, scaleId) {
+  const scale=ROADMAP_SCALES[scaleId];
+  if (!scale) throw new Error('Unknown rating scale: '+scaleId);
+  if (raw === '' || raw === null || raw === undefined) return {status:'unanswered',score:null};
+  if (raw === 'N/O' || raw === 'N/A' || (scale.legacyNA === 0 && (raw===0 || raw==='0'))) return {status:'not_observed',score:null};
+  const n=typeof raw==='string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+  if (!Number.isInteger(n) || n<scale.min || n>scale.max) throw new Error('Invalid rating for '+scaleId);
+  return {status:'observed',score:n};
+}
+function summarizeRoadmapResponses(raws, scaleId) {
+  const responses=raws.map(raw=>normalizeRoadmapResponse(raw,scaleId));
+  const observed=responses.filter(r=>r.status==='observed');
+  const count=observed.length;
+  const total=count ? observed.reduce((s,r)=>s+r.score,0) : null;
+  return {
+    total,mean:count?Math.round(total/count*100)/100:null,
+    observedCount:count,itemCount:responses.length,
+    notObservedCount:responses.filter(r=>r.status==='not_observed').length,
+    unansweredCount:responses.filter(r=>r.status==='unanswered').length,
+    coverage:responses.length?count/responses.length:null,
+    scaleId
+  };
+}
+
+const ROADMAP_PREVIOUS_FORMS = {
+  "Elementary": {version:"elementary-v3.0",scaleId:"school-v3-0-3"},
+  "Middle School": {version:"middle-v3.0",scaleId:"school-v3-0-3"},
+  "High School": {version:"high-v3.0",scaleId:"school-v3-0-3"},
+  "Preschool": {version:"preschool-review-2026-09",scaleId:"preschool-draft-0-2"},
+  "Adult": {version:"adult-review-2026-09",scaleId:"adult-draft-0-2"}
+};
+const ROADMAP_FORMS = {
+  "Elementary": {
+    "version": "elementary-v3.1",
+    "scaleId": "school-v3-0-3"
+  },
+  "Middle School": {
+    "version": "middle-v3.1",
+    "scaleId": "school-v3-0-3"
+  },
+  "High School": {
+    "version": "high-v3.1",
+    "scaleId": "school-v3-0-3"
+  },
+  "Preschool": {
+    "version": "preschool-review-next",
+    "scaleId": "preschool-draft-0-2"
+  },
+  "Adult": {
+    "version": "adult-review-next",
+    "scaleId": "adult-draft-0-2"
+  }
+};
+const ANCHORS = {
+ "school-v3-0-3": ["Not yet demonstrated despite opportunity","Emerging — inconsistent or substantial prompting","Developing with support — familiar situations or some settings","Established — independent and consistent in most relevant situations"],
+ "preschool-draft-0-2": ["Not yet reliable","Reliable with adult support","Reliable independently using familiar materials, routine cues or accommodations"],
+ "adult-draft-0-2": ["Not yet reliable","Reliable with outside support, unusual urgency or unsustainable effort","Reliable independently using self-managed routines, tools or accommodations"]
+};
+async function versionedRequest(path, payload) {
+ const response=await fetch(WORKER_URL+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+ if (!response.ok) throw new Error("Versioned service unavailable or rejected request (HTTP "+response.status+"). No legacy fallback for new submissions.");
+ const result=await response.json();
+ if (!result || result.error) throw new Error("Versioned request rejected.");
+ return result;
+}
+function requireVersionedBank(result, level, form) {
+ if(result.instrumentVersion!==form.version||result.scaleId!==form.scaleId||result.level!==level||!Array.isArray(result.items)||result.items.length!==80) throw new Error("Instrument version or item bank does not match the selected form.");
+ const ids=new Set(), nums=new Set();
+ for(const item of result.items) {
+  if(typeof item.id!=="string"||!item.id||ids.has(item.id)||!Number.isInteger(item.item)||item.item<1||item.item>80||nums.has(item.item)||typeof item.description!=="string"||!item.description.trim()||typeof item.domain!=="string"||typeof item.subdomain!=="string") throw new Error("Invalid item bank.");
+  ids.add(item.id);nums.add(item.item);
+ }
+ return result.items.slice().sort((a,b)=>a.item-b.item);
+}
+
+let roadmapSubdomainDomainMap = null; // cache: subdomain name -> domain name
+const carouselState = {};
+
+function toggleConfirmPin() {
+  const checked = document.getElementById("isNewClient").checked;
+  document.getElementById("confirmPinRow").style.display = checked ? "block" : "none";
+  if (!checked) document.getElementById("startPinConfirm").value = "";
+}
+
+// ---- Remembered license key: once a key checks out as active, cache it in
+// this browser so the assessor doesn't have to retype it every visit. Still
+// re-validated (silently) on every page load and before every PIN check, so
+// a lapsed/deactivated license clears itself instead of staying stuck. ----
+const LICENSE_STORAGE_KEY = "roadmapAssessmentLicenseKey";
+
+function getLicenseFields() {
+  return [document.getElementById("licenseKey"), document.getElementById("lookupLicenseKey")].filter(Boolean);
+}
+
+function setLicenseFieldValues(value) {
+  getLicenseFields().forEach(el => { el.value = value; });
+}
+
+function rememberLicenseKey(licenseKey) {
+  if (licenseKey) localStorage.setItem(LICENSE_STORAGE_KEY, licenseKey);
+  setLicenseFieldValues(licenseKey || "");
+}
+
+function forgetLicenseKey() {
+  localStorage.removeItem(LICENSE_STORAGE_KEY);
+  setLicenseFieldValues("");
+}
+
+async function checkLicenseKey(licenseKey) {
+  const res = await fetch(`${WORKER_URL}/check-license`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ licenseKey })
+  });
+  const data = await res.json();
+  if (!res.ok && !data.error) throw new Error("License check failed");
+  return data; // { ok: true } or { ok: false, error }
+}
+
+async function initRememberedLicenseKey() {
+  const saved = localStorage.getItem(LICENSE_STORAGE_KEY);
+  if (!saved) return;
+  setLicenseFieldValues(saved);
+  try {
+    const result = await checkLicenseKey(saved);
+    if (!result.ok) {
+      forgetLicenseKey();
+      setStatus("status", "Your saved license key is no longer active. Please re-enter it.", "error");
+    }
+  } catch (e) {
+    // Network hiccup checking the cached key — leave it filled in;
+    // the next real action (start/lookup) will re-validate it anyway.
+  }
+}
+
+// Keep both License Key fields (Start New Assessment / Lookup) in sync
+// within a session so the assessor only has to type it once per visit.
+document.addEventListener("input", (e) => {
+  if (e.target && e.target.matches("#licenseKey, #lookupLicenseKey")) {
+    setLicenseFieldValues(e.target.value);
+  }
+});
+
+// ---- URL prefill: ?clientId=...&assessorName=...&licenseKey=...&level=...
+// Deliberately does NOT support a pin= param — a PIN in the URL would end up
+// in browser history, server logs, and link previews, defeating the point
+// of having one. Assessors still have to type the PIN by hand. ----
+function applyUrlPrefill() {
+  const params = new URLSearchParams(window.location.search);
+  const fieldMap = {
+    clientId: ["clientId", "lookupClientId"],
+    assessorName: ["assessorName", "lookupAssessorName"],
+    licenseKey: ["licenseKey", "lookupLicenseKey"],
+    level: ["level"]
+  };
+  let licenseKeyProvided = false;
+  Object.entries(fieldMap).forEach(([param, ids]) => {
+    if (!params.has(param)) return;
+    const value = params.get(param);
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    });
+    if (param === "licenseKey" && value) licenseKeyProvided = true;
+  });
+  return licenseKeyProvided;
+}
+
+const licenseKeyFromUrl = applyUrlPrefill();
+if (!licenseKeyFromUrl) initRememberedLicenseKey();
+
+async function fetchAllRoadmap(level) {
+  const url = new URL(`${WORKER_URL}/roadmap`);
+  if (level) url.searchParams.set("level", level);
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Failed to load Roadmap");
+  return data; // already flattened: { id, domain, subdomain, item, description }
+}
+
+async function getSubdomainDomainMap() {
+  if (roadmapSubdomainDomainMap) return roadmapSubdomainDomainMap;
+  const items = await fetchAllRoadmap(null);
+  const map = {};
+  items.forEach(it => {
+    if (it.subdomain && it.domain && !map[it.subdomain]) map[it.subdomain] = it.domain;
+  });
+  roadmapSubdomainDomainMap = map;
+  return map;
+}
+
+async function verifyPin(licenseKey, clientId, pin) {
+  const res = await fetch(`${WORKER_URL}/verify-pin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ licenseKey, clientId, pin })
+  });
+  const data = await res.json();
+  if (!res.ok && !data.error) throw new Error("PIN verification failed");
+  return data; // { ok: true, isNew } or { ok: false, error }
+}
+
+async function loadAssessment() {
+  const licenseKey = document.getElementById("licenseKey").value.trim();
+  const clientId = document.getElementById("clientId").value.trim();
+  const assessorName = document.getElementById("assessorName").value.trim();
+  const pin = document.getElementById("startPin").value.trim();
+  const isNewClient = document.getElementById("isNewClient").checked;
+  const confirmPin = document.getElementById("startPinConfirm").value.trim();
+
+  if (!licenseKey || !clientId || !assessorName || !pin) {
+    setStatus("status", "Please enter License Key, Client ID, Assessor Name, and PIN.", "error");
+    return;
+  }
+  if (EMAIL_RE.test(clientId)) {
+    setStatus("status", "Client ID cannot be an email address. Use a de-identified code instead.", "error");
+    return;
+  }
+  if (!/^\d{5}$/.test(pin)) {
+    setStatus("status", "PIN must be exactly 5 digits.", "error");
+    return;
+  }
+  if (isNewClient) {
+    if (!confirmPin) {
+      setStatus("status", "Please re-enter the PIN to confirm it for this new client.", "error");
+      return;
+    }
+    if (confirmPin !== pin) {
+      setStatus("status", "PINs do not match. Re-enter both fields.", "error");
+      return;
+    }
+  }
+
+  const level = document.getElementById("level").value;
+  const respondentRole=document.getElementById("respondentRole").value;
+  const setting=document.getElementById("assessmentSetting").value;
+  if(!ROADMAP_FORMS[level]||!respondentRole||!setting){setStatus("status","Select a form, respondent role and observation setting.","error");return;}
+  setStatus("status", "Verifying PIN...", "loading");
+
+  try {
+    const verify = await verifyPin(licenseKey, clientId, pin);
+    if (!verify.ok) {
+      setStatus("status", verify.error || "Incorrect PIN for this Client ID.", "error");
+      return;
+    }
+    rememberLicenseKey(licenseKey);
+    if (isNewClient && !verify.isNew) {
+      setStatus("status", "This Client ID already has an assessment on file. Uncheck \"New Client\" or use a different Client ID.", "error");
+      return;
+    }
+    if (!isNewClient && verify.isNew) {
+      setStatus("status", "No existing PIN found for this Client ID. Check \"New Client\" if this is their first assessment.", "error");
+      return;
+    }
+  } catch (e) {
+    setStatus("status", "Error verifying PIN: " + e.message, "error");
+    return;
+  }
+
+  setStatus("status", "Loading items...", "loading");
+
+  try {
+    const form=ROADMAP_FORMS[level];
+    const bank=await versionedRequest("/roadmap-versioned",{licenseKey,clientId,assessorName,pin,level,instrumentVersion:form.version});
+    roadmapItems=requireVersionedBank(bank,level,form);
+    activeInstrument={level,instrumentVersion:form.version,scaleId:form.scaleId};
+    activeContext={respondentRole,setting};
+    lastResponses=[];lastSummary=[];pendingRecord=null;pendingPayload=null;
+
+    setStatus("status", "", null);
+    renderForm();
+    document.getElementById("intake").classList.remove("active");
+    document.getElementById("assessment").classList.add("active");
+  } catch (e) {
+    setStatus("status", "Error: " + e.message, "error");
+  }
+}
+
+function renderRatingScale(){
+  const anchors=ANCHORS[activeInstrument.scaleId];
+  document.getElementById("ratingScaleDetails").innerHTML="<table>"+anchors.map((label,num)=>`<tr><td class="num">${num}</td><td>${escapeAttr(label)}</td></tr>`).join("")+"<tr><td>N/O</td><td>Not observed / insufficient opportunity or not applicable</td></tr></table>";
+}
+
+function renderForm() {
+  renderRatingScale();
+  const grouped = Object.create(null);
+  domainOrder = [];
+  for (const item of roadmapItems) {
+    if (!grouped[item.domain]) { grouped[item.domain] = Object.create(null); domainOrder.push(item.domain); }
+    if (!grouped[item.domain][item.subdomain]) grouped[item.domain][item.subdomain] = [];
+    grouped[item.domain][item.subdomain].push(item);
+  }
+
+  let html = "";
+  for (const domain of domainOrder) {
+    html += `<div class="domain"><h2>${escapeAttr(domain)}</h2>`;
+    for (const subdomain of Object.keys(grouped[domain])) {
+      html += `<div class="subdomain"><h3>${escapeAttr(subdomain)}</h3>`;
+      for (const item of grouped[domain][subdomain]) {
+        html += `<div class="item">
+          <div><span>${escapeAttr(item.description)}</span>
+            <div class="field-hint"><label><input type="checkbox" class="physicalFlag"> Physical safety</label> &nbsp; <label><input type="checkbox" class="socialFlag"> Social safety</label></div>
+            <details class="field-hint"><summary>Optional evidence and item feedback</summary>
+              <label>Evidence source <select class="evidenceSource"><option value="">Not specified</option><option value="direct">Direct observation</option><option value="informant">Informant report</option><option value="self">Self-report</option><option value="scenario">Structured scenario</option></select></label>
+              <label>Assistance <select class="assistance"><option value="">Not specified</option><option value="none">None</option><option value="self-managed-aid">Self-managed aid / accommodation</option><option value="adult-cue">Other-person cue</option><option value="adult-assistance">Other-person assistance</option><option value="mixed">Mixed</option></select></label>
+              <label>Skill importance <select class="importance"><option value="">Not rated</option><option value="1">Not important</option><option value="2">Somewhat important</option><option value="3">Important</option><option value="4">Very important</option></select></label>
+              <label>Item clarity <select class="clarity"><option value="">Not rated</option><option value="1">Unclear</option><option value="2">Somewhat unclear</option><option value="3">Mostly clear</option><option value="4">Clear</option></select></label>
+              ${activeContext.respondentRole==="clinician"?'<label>Item relevance <select class="relevance"><option value="">Not rated</option><option value="1">Not relevant</option><option value="2">Somewhat relevant</option><option value="3">Relevant</option><option value="4">Highly relevant</option></select></label>':""}
+            </details>
+          </div>
+          <div class="pills" role="group" aria-label="Item ${item.item} rating" data-id="${escapeAttr(item.id)}" data-domain="${escapeAttr(domain)}" data-subdomain="${escapeAttr(subdomain)}" data-value="">
+            ${[...ANCHORS[activeInstrument.scaleId].map((_,i)=>i),"N/O"].map(n => `<button type="button" class="pill" style="width:auto;min-width:34px;padding:0 5px" aria-pressed="false" data-val="${n}" title="${n==="N/O"?"Not observed":escapeAttr(ANCHORS[activeInstrument.scaleId][n])}">${n}</button>`).join("")}
+          </div>
+        </div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+  }
+  document.getElementById("formBody").innerHTML = html;
+}
+
+document.addEventListener("click", (e) => {
+  const pill = e.target.closest(".pill");
+  if (!pill) return;
+  const group = pill.closest(".pills");
+  group.dataset.value = pill.dataset.val;
+  group.querySelectorAll(".pill").forEach(p => {p.classList.toggle("active", p === pill);p.setAttribute("aria-pressed",String(p===pill));});
+});
+
+function escapeAttr(s) {
+  return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function collectScores(){
+ const groups=document.querySelectorAll("#formBody .pills");
+ const bySubdomain=new Map();
+ const responses=[];
+ for(const g of groups){
+  const item=roadmapItems.find(i=>i.id===g.dataset.id);
+  if(!item)throw new Error("Unknown item.");
+  const raw=g.dataset.value;
+  const normalized=normalizeRoadmapResponse(raw,activeInstrument.scaleId);
+  const wrapper=g.closest(".item");
+  const value=selector=>wrapper.querySelector(selector)?.value||null;
+  const feedback=selector=>value(selector)===null?null:Number(value(selector));
+  responses.push({itemId:item.id,itemNumber:item.item,responseStatus:normalized.status,score:normalized.score,physicalSafety:wrapper.querySelector(".physicalFlag").checked,socialSafety:wrapper.querySelector(".socialFlag").checked,evidenceSource:value(".evidenceSource"),assistance:value(".assistance"),importance:feedback(".importance"),clarity:feedback(".clarity"),clinicianRelevance:feedback(".relevance")});
+  const key=JSON.stringify([item.domain,item.subdomain]);
+  if(!bySubdomain.has(key))bySubdomain.set(key,{domain:item.domain,subdomain:item.subdomain,raws:[]});
+  bySubdomain.get(key).raws.push(raw);
+ }
+ if(responses.length!==80||new Set(responses.map(r=>r.itemId)).size!==80)throw new Error("Incomplete or duplicate item bank.");
+ const summary=[...bySubdomain.values()].map(g=>({domain:g.domain,subdomain:g.subdomain,...summarizeRoadmapResponses(g.raws,activeInstrument.scaleId)}));
+ return {responses,summary};
+}
+function formatScore(v){return v===null||v===undefined?"—":escapeAttr(v);}
+function summaryRows(summary){
+ return summary.map(s=>`<tr><td>${escapeAttr(s.domain)}</td><td>${escapeAttr(s.subdomain)}</td><td>${formatScore(s.total)}</td><td>${formatScore(s.mean)}</td><td>${s.observedCount===undefined?"Unknown":s.observedCount+"/"+s.itemCount}</td><td>${formatScore(s.notObservedCount)}</td><td>${formatScore(s.unansweredCount)}</td></tr>`).join("");
+}
+function reviewAssessment() {
+ try{
+  const {responses,summary}=collectScores();
+  const missing=responses.filter(r=>r.responseStatus==="unanswered").length;
+  if(missing&&!confirm(missing+" unanswered items will be recorded as unanswered, not zero. Continue?"))return;
+  lastResponses=responses; lastSummary=summary;
+  document.getElementById("reviewBody").innerHTML=summaryRows(summary);
+  document.getElementById("assessment").classList.remove("active");
+  document.getElementById("review").classList.add("active");
+ }catch(e){alert(e.message);}
+}
+
+function backToForm() {
+  if (pendingPayload) { alert("A submission is already pending. Retry from this review screen with the original assessment ID and responses."); return; }
+  document.getElementById("review").classList.remove("active");
+  document.getElementById("assessment").classList.add("active");
+}
+
+async function submitAssessment() {
+ const licenseKey=document.getElementById("licenseKey").value.trim(),clientId=document.getElementById("clientId").value.trim(),assessorName=document.getElementById("assessorName").value.trim(),pin=document.getElementById("startPin").value.trim();
+ if(!activeInstrument||lastResponses.length!==80){setStatus("submitStatus","Review a complete item bank before submission.","error");return;}
+ if(!pendingRecord)pendingRecord=crypto.randomUUID();
+ const btn=document.querySelector("#review button[onclick='submitAssessment()']");
+ if(btn)btn.disabled=true;
+ if(!pendingPayload)pendingPayload={licenseKey,clientId,assessorName,pin,assessmentRecord:pendingRecord,today:new Date().toISOString().slice(0,10),...activeInstrument,...activeContext,items:lastResponses.map(r=>({...r}))};
+ const today=pendingPayload.today;
+ setStatus("submitStatus","Submitting versioned results...","loading");
+ try{
+  const response=await versionedRequest("/submit-versioned",pendingPayload);
+  if(response.saved!==true||response.assessmentRecord!==pendingRecord||response.instrumentVersion!==activeInstrument.instrumentVersion||response.persistedItemCount!==80)throw new Error("No verified item-level persistence receipt; retain this request ID for retry.");
+  setStatus("submitStatus","Saved versioned assessment with 80 item responses.","success");
+  await showResults(pendingPayload.licenseKey,pendingPayload.clientId,pendingPayload.assessorName,pendingPayload.pin,activeInstrument.level,pendingRecord,today);
+ }catch(e){setStatus("submitStatus",escapeAttr(e.message)+" Retry uses the same assessment ID; do not create another record.","error");}
+ finally{if(btn)btn.disabled=false;}
+}
+
+async function fetchAssessmentHistory(licenseKey, clientId, assessorName, pin) {
+  const res = await fetch(`${WORKER_URL}/history`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ licenseKey, clientId, assessorName, pin })
+  });
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || "Failed to load assessment history");
+  return data; // already an array of field objects
+}
+
+function groupByAssessmentRecord(fieldsList) {
+  const byRecord = {};
+  fieldsList.forEach(f => {
+    const key = f.AssessmentRecord || "unknown";
+    if (!byRecord[key]) byRecord[key] = { date: formatDate(f["Assessment Date"]), level: f.Level || "", scores: {}, totals: {} };
+    byRecord[key].scores[f.Subdomain] = f.ScoreMean;
+    byRecord[key].totals[f.Subdomain] = f.ScoreTotal;
+  });
+  return byRecord;
+}
+
+function buildSummaryFromGroup(group, domainMap) {
+  return Object.keys(group.scores).map(sub => ({
+    domain: domainMap[sub] || "Uncategorized",
+    subdomain: sub,
+    mean: group.scores[sub],
+    total: group.totals[sub]
+  }));
+}
+
+function statCard(icon, label, value) {
+  return `<div class="stat-card"><i class="bi bi-${icon}"></i><div><div class="stat-label">${label}</div><div class="stat-value">${value}</div></div></div>`;
+}
+
+async function getVersionedHistory(auth) {
+ const response=await versionedRequest("/history-versioned",auth);
+ if(!Array.isArray(response.snapshots))throw new Error("Invalid history response.");
+ return response.snapshots.map(s=>{
+  const forms=[ROADMAP_FORMS[s.level],ROADMAP_PREVIOUS_FORMS[s.level]].filter(Boolean);
+  if(!forms.some(form=>s.instrumentVersion===form.version && s.scaleId===form.scaleId) || !Array.isArray(s.summary))throw new Error("Unrecognized versioned historical record.");
+  return {...s,summary:s.summary.map(x=>({...x}))};
+ });
+}
+async function allSnapshots(licenseKey,clientId,assessorName,pin) {
+ const domainMap=await getSubdomainDomainMap();
+ const legacy=groupByAssessmentRecord(await fetchAssessmentHistory(licenseKey,clientId,assessorName,pin));
+ const old=Object.keys(legacy).map(key=>({key,date:legacy[key].date,level:legacy[key].level,instrumentVersion:"legacy-unverified",scaleId:"legacy-frequency-1-5",summary:buildSummaryFromGroup(legacy[key],domainMap)}));
+ let current=[];
+ try {current=await getVersionedHistory({licenseKey,clientId,assessorName,pin});}catch(e){
+  // Legacy lookup is read-only and may continue when the new history service is not installed yet.
+  if(!old.length)throw e;
+  setStatus("lookupStatus","Showing historical legacy records only; versioned history unavailable.","info");
+ }
+ return [...old,...current].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+}
+async function showResults(licenseKey, clientId, assessorName, pin, level, assessmentRecord, today) {
+  document.getElementById("resultsMeta").innerHTML =
+    statCard("person-badge-fill", "Client ID", escapeAttr(clientId)) +
+    statCard("mortarboard-fill", "Level", level) +
+    statCard("clipboard-check-fill", "Assessor", escapeAttr(assessorName)) +
+    statCard("calendar3", "Date", today) +
+    statCard("hash", "Assessment Record", assessmentRecord);
+
+  document.getElementById("resultsCurrentBody").innerHTML=summaryRows(lastSummary);
+  const current={key:assessmentRecord,date:today,...activeInstrument,summary:lastSummary};
+  let snapshots=[current];
+  try { snapshots=(await allSnapshots(licenseKey,clientId,assessorName,pin)).filter(s=>s.key!==assessmentRecord);snapshots.push(current); }catch(e){document.getElementById("comparisonSection").textContent="Current assessment saved. Historical records could not be retrieved.";}
+  setupCarousel("current",snapshots,snapshots.length-1);
+  renderDomainTrend(snapshots,"comparisonSection","currentTrend");
+
+  document.getElementById("review").classList.remove("active");
+  document.getElementById("results").classList.add("active");
+}
+
+// ---- Lookup existing client (no new scoring) ----
+async function lookupClient() {
+  const licenseKey = document.getElementById("lookupLicenseKey").value.trim();
+  const clientId = document.getElementById("lookupClientId").value.trim();
+  const assessorName = document.getElementById("lookupAssessorName").value.trim();
+  const pin = document.getElementById("lookupPin").value.trim();
+
+  if (!licenseKey || !clientId || !assessorName || !pin) {
+    setStatus("lookupStatus", "Enter License Key, Client ID, Assessor Name, and PIN.", "error");
+    return;
+  }
+  if (EMAIL_RE.test(clientId)) {
+    setStatus("lookupStatus", "Client ID cannot be an email address.", "error");
+    return;
+  }
+  if (!/^\d{5}$/.test(pin)) {
+    setStatus("lookupStatus", "PIN must be exactly 5 digits.", "error");
+    return;
+  }
+
+  setStatus("lookupStatus", "Verifying PIN...", "loading");
+  document.getElementById("lookupResults").innerHTML = "";
+
+  try {
+    const verify = await verifyPin(licenseKey, clientId, pin);
+    if (verify.isNew) {
+      setStatus("lookupStatus", "No records found for this Client ID.", "error");
+      return;
+    }
+    if (!verify.ok) {
+      setStatus("lookupStatus", verify.error || "Incorrect PIN.", "error");
+      return;
+    }
+    rememberLicenseKey(licenseKey);
+  } catch (e) {
+    setStatus("lookupStatus", "Error verifying PIN: " + e.message, "error");
+    return;
+  }
+
+  setStatus("lookupStatus", "Loading...", "loading");
+
+  try {
+    const snapshots=await allSnapshots(licenseKey,clientId,assessorName,pin);
+    if(!snapshots.length){setStatus("lookupStatus","No matching records found.","error");return;}
+    setStatus("lookupStatus","",null);
+
+    document.getElementById("lookupResults").innerHTML = `
+      <div class="results-header">
+        <h2><i class="bi bi-person-lines-fill"></i>Client Overview</h2>
+        <div class="stat-grid">
+          ${statCard("person-badge-fill", "Client ID", escapeAttr(clientId))}
+          ${statCard("clipboard-check-fill", "Assessor", escapeAttr(assessorName))}
+          ${statCard("archive-fill", "Assessments On File", snapshots.length)}
+        </div>
+      </div>
+      <div class="section-title"><h3><i class="bi bi-pie-chart-fill"></i> Domain / Subdomain Wheel</h3></div>
+      <div id="lookupNav" class="carousel-nav no-print"></div>
+      <div class="chart-wrap"><canvas id="lookupWheel"></canvas></div>
+      <div id="lookupWheelLegend" class="domain-legend"></div>
+      <div class="section-title"><h3><i class="bi bi-bar-chart-fill"></i> Subdomain means (selected scale)</h3></div>
+      <div class="chart-wrap wide"><canvas id="lookupBar"></canvas></div>
+      <div id="lookupComparisonSection"></div>
+      <div class="btn-row no-print" style="margin-top:20px;">
+        <button onclick="window.print()"><i class="bi bi-printer-fill"></i> Print to PDF</button>
+      </div>
+    `;
+
+    setupCarousel("lookup", snapshots, snapshots.length - 1);
+
+    if (snapshots.length > 1) {
+      renderDomainTrend(snapshots, "lookupComparisonSection", "lookupTrend");
+    } else {
+      document.getElementById("lookupComparisonSection").innerHTML = '<div class="alert alert-info"><i class="bi bi-info-circle-fill"></i><span>Only one assessment on file &mdash; no trend to show yet.</span></div>';
+    }
+  } catch (e) {
+    setStatus("lookupStatus", "Error: " + e.message, "error");
+  }
+}
+
+// ---- Carousel (click through prior assessments, wheel + bar animate) ----
+function setupCarousel(prefix, snapshots, startIndex) {
+  carouselState[prefix] = { snapshots, index: startIndex };
+  renderCarouselNav(prefix);
+  updateCarouselCharts(prefix);
+}
+
+function renderCarouselNav(prefix) {
+  const state = carouselState[prefix];
+  const nav = document.getElementById(prefix + "Nav");
+  if (!nav) return;
+  const snap = state.snapshots[state.index];
+  nav.innerHTML = `
+    <button class="secondary icon-btn" onclick="carouselStep('${prefix}', -1)" ${state.index <= 0 ? "disabled" : ""} title="Previous assessment"><i class="bi bi-chevron-left"></i></button>
+    <span style="font-weight:600;"><i class="bi bi-calendar-event"></i> ${escapeAttr(snap.date || "—")} &mdash; ${escapeAttr(snap.level || "")} · ${escapeAttr(snap.instrumentVersion||"legacy-unverified")} (${state.index + 1} of ${state.snapshots.length})</span>
+    <button class="secondary icon-btn" onclick="carouselStep('${prefix}', 1)" ${state.index >= state.snapshots.length - 1 ? "disabled" : ""} title="Next assessment"><i class="bi bi-chevron-right"></i></button>
+  `;
+}
+
+function carouselStep(prefix, dir) {
+  const state = carouselState[prefix];
+  const next = state.index + dir;
+  if (next < 0 || next >= state.snapshots.length) return;
+  state.index = next;
+  renderCarouselNav(prefix);
+  updateCarouselCharts(prefix);
+}
+
+function updateCarouselCharts(prefix) {
+  const state = carouselState[prefix];
+  const snap = state.snapshots[state.index];
+  const scale=ROADMAP_SCALES[snap.scaleId]||ROADMAP_SCALES["legacy-frequency-1-5"];
+  renderWheelChart(prefix + "Wheel", prefix + "WheelLegend", snap.summary,scale.max);
+  renderBarChart(prefix + "Bar", snap.summary,scale.max);
+}
+
+// ---- Domain total trend (0-100), independent of carousel position ----
+// Raw totals from unlike instruments or unknown historical coverage are not comparable.
+function renderDomainTrend(snapshots, containerId, canvasId) {
+ const c=document.getElementById(containerId);
+ c.textContent="Historical scores are retained as originally recorded. No longitudinal trend is calculated across version, scale or coverage differences. Use the assessment selector to inspect individual records.";
+}
+
+// ---- Chart builders ----
+function buildOrderedSummary(summary) {
+  // group by domain, preserving first-seen domain order, sort subdomains within each domain alphabetically
+  const byDomain = {};
+  const order = [];
+  summary.forEach(s => {
+    if (!byDomain[s.domain]) { byDomain[s.domain] = []; order.push(s.domain); }
+    byDomain[s.domain].push(s);
+  });
+  const ordered = [];
+  const groups = [];
+  order.forEach(domain => {
+    const items = byDomain[domain].sort((a, b) => a.subdomain.localeCompare(b.subdomain));
+    groups.push({ domain, startIndex: ordered.length, count: items.length, color: colorForDomain(domain) });
+    ordered.push(...items);
+  });
+  return { ordered, groups };
+}
+
+function buildAlphaOrderedSummary(summary) {
+  return [...summary].sort((a, b) => a.subdomain.localeCompare(b.subdomain));
+}
+
+// Subdomains are named "A. Planning and Prioritizing", "G. Self-Management", etc.
+// Charts show just the leading letter code to avoid cramped axis/point labels;
+// the full name still appears in the legend and in tooltips on hover.
+function shortSubdomainLabel(subdomain) {
+  const m = /^([A-Za-z])\.\s*/.exec(subdomain || "");
+  if (m) return m[1] + ".";
+  return subdomain && subdomain.length > 14 ? subdomain.slice(0, 12) + "…" : subdomain;
+}
+
+const quadrantBgPlugin = {
+  id: "quadrantBg",
+  beforeDraw(chart) {
+    const groups = chart.$domainGroups;
+    if (!groups) return;
+    const scale = chart.scales.r;
+    if (!scale) return;
+    const ctx = chart.ctx;
+    const total = chart.data.labels.length;
+    const angleStep = (2 * Math.PI) / total;
+    const start0 = -Math.PI / 2;
+    ctx.save();
+    groups.forEach(g => {
+      const startAngle = start0 + g.startIndex * angleStep - angleStep / 2;
+      const endAngle = start0 + (g.startIndex + g.count) * angleStep - angleStep / 2;
+      ctx.beginPath();
+      ctx.moveTo(scale.xCenter, scale.yCenter);
+      ctx.arc(scale.xCenter, scale.yCenter, scale.drawingArea, startAngle, endAngle);
+      ctx.closePath();
+      ctx.fillStyle = hexToRgba(g.color, 0.15);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+};
+if (typeof Chart !== "undefined") Chart.register(quadrantBgPlugin);
+
+function renderWheelChart(canvasId, legendId, summary, maxScore=5) {
+  const { ordered, groups } = buildOrderedSummary(summary);
+  const labels = ordered.map(s => s.subdomain);
+  const data = ordered.map(s => s.mean);
+  const pointColors = ordered.map(s => colorForDomain(s.domain));
+
+  destroyChart(canvasId);
+  const ctx = document.getElementById(canvasId).getContext("2d");
+  const chart = new Chart(ctx, {
+    type: "radar",
+    data: {
+      labels,
+      datasets: [{
+        label: "Mean Score",
+        data,
+        borderColor: "#3b6df0",
+        backgroundColor: hexToRgba("#3b6df0", 0.22),
+        pointBackgroundColor: pointColors,
+        pointBorderColor: "#fff",
+        pointBorderWidth: 2,
+        pointRadius: 6,
+        pointHoverRadius: 8,
+        borderWidth: 3
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 700, easing: "easeOutQuart" },
+      scales: {
+        r: {
+          min: 0, max: maxScore, ticks: { stepSize: 1, backdropColor: "transparent" },
+          grid: { color: "#e7e9f0" }, angleLines: { color: "#e7e9f0" },
+          pointLabels: { font: { size: 11, weight: 600 }, callback: (label) => shortSubdomainLabel(label) }
+        }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { title: (items) => items[0]?.label || "" } }
+      }
+    }
+  });
+  chart.$domainGroups = groups;
+  chart.update();
+  chartInstances[canvasId] = chart;
+
+  const legendEl = document.getElementById(legendId);
+  if (legendEl) {
+    legendEl.innerHTML = groups.map(g =>
+      `<span><span class="swatch" style="background:${g.color}"></span>${escapeAttr(g.domain)}</span>`
+    ).join("");
+  }
+}
+
+function renderBarChart(canvasId, summary, maxScore=5) {
+  const ordered = buildAlphaOrderedSummary(summary);
+  const labels = ordered.map(s => s.subdomain);
+  const data = ordered.map(s => s.mean);
+  const colors = ordered.map(s => colorForDomain(s.domain));
+  const hoverColors = colors.map(c => hexToRgba(c, 0.75));
+
+  destroyChart(canvasId);
+  const ctx = document.getElementById(canvasId).getContext("2d");
+  chartInstances[canvasId] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [{
+        label: "Mean Score",
+        data,
+        backgroundColor: colors,
+        hoverBackgroundColor: hoverColors,
+        borderRadius: 6,
+        borderSkipped: false,
+        maxBarThickness: 46
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 700, easing: "easeOutQuart" },
+      scales: {
+        y: { min: 0, max: maxScore, grid: { color: "#eef0f6" }, title: { display: true, text: "Mean score (selected scale)", font: { weight: 600 } } },
+        x: {
+          grid: { display: false },
+          ticks: {
+            autoSkip: false, maxRotation: 0, minRotation: 0,
+            callback: function (value) { return shortSubdomainLabel(this.getLabelForValue(value)); }
+          }
+        }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { title: (items) => items[0]?.label || "" } }
+      }
+    }
+  });
+}
+</script>
+
+</body></html>
