@@ -205,10 +205,18 @@
   <div class="row">
     <label>Level</label>
     <select id="level">
+      <option value="Preschool">Preschool</option>
       <option value="Elementary">Elementary</option>
       <option value="Middle School">Middle School</option>
       <option value="High School">High School</option>
+      <option value="Adult">Adult</option>
     </select>
+  </div>
+  <div class="row"><label for="respondentRole">Respondent role</label>
+    <select id="respondentRole" required><option value="">Select role</option><option value="parent">Parent / caregiver</option><option value="clinician">Clinician</option><option value="educator">Educator</option><option value="self">Self-report</option><option value="other">Other informant</option></select>
+  </div>
+  <div class="row"><label for="assessmentSetting">Observation setting</label>
+    <select id="assessmentSetting" required><option value="">Select setting</option><option value="home">Home</option><option value="school">School</option><option value="clinic">Clinic</option><option value="work">Work / learning</option><option value="community">Community</option><option value="mixed">Multiple settings</option></select>
   </div>
   <button onclick="loadAssessment()"><i class="bi bi-play-fill"></i> Start New Assessment</button>
   <div id="status"></div>
@@ -241,14 +249,9 @@
 <div id="assessment" class="card">
   <div class="scale-legend no-print">
     <strong><i class="bi bi-info-circle-fill"></i> Rating Scale</strong>
-    <table>
-      <tr><td class="num">0</td><td class="label">N/A</td><td>Not observed, or no opportunity to demonstrate the skill.</td></tr>
-      <tr><td class="num">1</td><td class="label">Never</td><td>Child does not demonstrate the skill or it has not been observed.</td></tr>
-      <tr><td class="num">2</td><td class="label">Rarely</td><td>Demonstrates the skill in fewer than 3 out of 10 opportunities; highly inconsistent.</td></tr>
-      <tr><td class="num">3</td><td class="label">Sometimes</td><td>Demonstrates the skill in approximately 4&ndash;6 out of 10 opportunities; emerging but inconsistent.</td></tr>
-      <tr><td class="num">4</td><td class="label">Often</td><td>Demonstrates the skill in 7&ndash;9 out of 10 opportunities; developing but not yet consistent across all settings.</td></tr>
-      <tr><td class="num">5</td><td class="label">Always</td><td>Consistently demonstrates the skill in 10 out of 10 opportunities across settings; mastered.</td></tr>
-    </table>
+    <div id="ratingScaleDetails"></div>
+    <p>Rate recent representative opportunities. N/O is insufficient opportunity or information, not a score. Use ordinary access accommodations; document outside prompting separately. Physical and social safety flags are not performance scores.</p>
+
   </div>
   <div id="formBody"></div>
   <div class="btn-row">
@@ -259,7 +262,7 @@
 <div id="review" class="card">
   <h2><i class="bi bi-clipboard2-data-fill"></i>Review Scores</h2>
   <table class="summary-table">
-    <thead><tr><th>Domain</th><th>Subdomain</th><th>Total (0-25)</th><th>Mean (0-5)</th></tr></thead>
+    <thead><tr><th>Domain</th><th>Subdomain</th><th>Observed total</th><th>Mean</th><th>Coverage</th><th>N/O</th><th>Unanswered</th></tr></thead>
     <tbody id="reviewBody"></tbody>
   </table>
   <div class="btn-row no-print">
@@ -267,6 +270,7 @@
     <button onclick="submitAssessment()"><i class="bi bi-cloud-upload-fill"></i> Submit to Airtable</button>
   </div>
   <div id="submitStatus"></div>
+  <p>Only versioned records with verified item-level storage can be submitted. Scores with missing opportunities have limited comparability.</p>
 </div>
 
 <div id="results" class="card">
@@ -280,12 +284,12 @@
   <div class="chart-wrap"><canvas id="currentWheel"></canvas></div>
   <div id="currentWheelLegend" class="domain-legend"></div>
 
-  <div class="section-title"><h3><i class="bi bi-bar-chart-fill"></i> Subdomain Totals (0-25)</h3></div>
+  <div class="section-title"><h3><i class="bi bi-bar-chart-fill"></i> Subdomain means (selected scale)</h3></div>
   <div class="chart-wrap wide"><canvas id="currentBar"></canvas></div>
 
   <div class="section-title"><h3><i class="bi bi-table"></i> This Assessment</h3></div>
   <table class="summary-table">
-    <thead><tr><th>Domain</th><th>Subdomain</th><th>Total (0-25)</th><th>Mean (0-5)</th></tr></thead>
+    <thead><tr><th>Domain</th><th>Subdomain</th><th>Observed total</th><th>Mean</th><th>Coverage</th><th>N/O</th><th>Unanswered</th></tr></thead>
     <tbody id="resultsCurrentBody"></tbody>
   </table>
 
@@ -352,6 +356,71 @@ function destroyChart(id) {
 let roadmapItems = [];
 let domainOrder = [];
 let lastSummary = [];
+let activeInstrument = null;
+let lastResponses = [];
+let pendingRecord = null;
+let activeContext = null;
+// Roadmap rating policies: response status is separate from numeric performance.
+// No cross-version comparison or conversion is implied.
+const ROADMAP_SCALES = Object.freeze({
+  'legacy-frequency-1-5': {min:1,max:5,legacyNA:0},
+  'school-v3-0-3': {min:0,max:3},
+  'preschool-draft-0-2': {min:0,max:2},
+  'adult-draft-0-2': {min:0,max:2}
+});
+function normalizeRoadmapResponse(raw, scaleId) {
+  const scale=ROADMAP_SCALES[scaleId];
+  if (!scale) throw new Error('Unknown rating scale: '+scaleId);
+  if (raw === '' || raw === null || raw === undefined) return {status:'unanswered',score:null};
+  if (raw === 'N/O' || raw === 'N/A' || (scale.legacyNA === 0 && (raw===0 || raw==='0'))) return {status:'not_observed',score:null};
+  const n=typeof raw==='string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+  if (!Number.isInteger(n) || n<scale.min || n>scale.max) throw new Error('Invalid rating for '+scaleId);
+  return {status:'observed',score:n};
+}
+function summarizeRoadmapResponses(raws, scaleId) {
+  const responses=raws.map(raw=>normalizeRoadmapResponse(raw,scaleId));
+  const observed=responses.filter(r=>r.status==='observed');
+  const count=observed.length;
+  const total=count ? observed.reduce((s,r)=>s+r.score,0) : null;
+  return {
+    total,mean:count?Math.round(total/count*100)/100:null,
+    observedCount:count,itemCount:responses.length,
+    notObservedCount:responses.filter(r=>r.status==='not_observed').length,
+    unansweredCount:responses.filter(r=>r.status==='unanswered').length,
+    coverage:responses.length?count/responses.length:null,
+    scaleId
+  };
+}
+
+const ROADMAP_FORMS = {
+  "Elementary": {version:"elementary-v3.0",scaleId:"school-v3-0-3"},
+  "Middle School": {version:"middle-v3.0",scaleId:"school-v3-0-3"},
+  "High School": {version:"high-v3.0",scaleId:"school-v3-0-3"},
+  "Preschool": {version:"preschool-review-2026-09",scaleId:"preschool-draft-0-2"},
+  "Adult": {version:"adult-review-2026-09",scaleId:"adult-draft-0-2"}
+};
+const ANCHORS = {
+ "school-v3-0-3": ["Not yet demonstrated despite opportunity","Emerging — inconsistent or substantial prompting","Developing with support — familiar situations or some settings","Established — independent and consistent in most relevant situations"],
+ "preschool-draft-0-2": ["Not yet reliable","Reliable with adult support","Reliable independently using familiar materials, routine cues or accommodations"],
+ "adult-draft-0-2": ["Not yet reliable","Reliable with outside support, unusual urgency or unsustainable effort","Reliable independently using self-managed routines, tools or accommodations"]
+};
+async function versionedRequest(path, payload) {
+ const response=await fetch(WORKER_URL+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+ if (!response.ok) throw new Error("Versioned service unavailable or rejected request (HTTP "+response.status+"). No legacy fallback for new submissions.");
+ const result=await response.json();
+ if (!result || result.error) throw new Error("Versioned request rejected.");
+ return result;
+}
+function requireVersionedBank(result, level, form) {
+ if(result.instrumentVersion!==form.version||result.scaleId!==form.scaleId||result.level!==level||!Array.isArray(result.items)||result.items.length!==80) throw new Error("Instrument version or item bank does not match the selected form.");
+ const ids=new Set(), nums=new Set();
+ for(const item of result.items) {
+  if(typeof item.id!=="string"||!item.id||ids.has(item.id)||!Number.isInteger(item.item)||item.item<1||item.item>80||nums.has(item.item)||typeof item.description!=="string"||!item.description.trim()||typeof item.domain!=="string"||typeof item.subdomain!=="string") throw new Error("Invalid item bank.");
+  ids.add(item.id);nums.add(item.item);
+ }
+ return result.items.slice().sort((a,b)=>a.item-b.item);
+}
+
 let roadmapSubdomainDomainMap = null; // cache: subdomain name -> domain name
 const carouselState = {};
 
@@ -511,6 +580,9 @@ async function loadAssessment() {
   }
 
   const level = document.getElementById("level").value;
+  const respondentRole=document.getElementById("respondentRole").value;
+  const setting=document.getElementById("assessmentSetting").value;
+  if(!ROADMAP_FORMS[level]||!respondentRole||!setting){setStatus("status","Select a form, respondent role and observation setting.","error");return;}
   setStatus("status", "Verifying PIN...", "loading");
 
   try {
@@ -536,8 +608,12 @@ async function loadAssessment() {
   setStatus("status", "Loading items...", "loading");
 
   try {
-    const items = await fetchAllRoadmap(level);
-    roadmapItems = items.slice().sort((a, b) => a.item - b.item);
+    const form=ROADMAP_FORMS[level];
+    const bank=await versionedRequest("/roadmap-versioned",{licenseKey,clientId,assessorName,pin,level,instrumentVersion:form.version});
+    roadmapItems=requireVersionedBank(bank,level,form);
+    activeInstrument={level,instrumentVersion:form.version,scaleId:form.scaleId};
+    activeContext={respondentRole,setting};
+    lastResponses=[];lastSummary=[];pendingRecord=null;
 
     setStatus("status", "", null);
     renderForm();
@@ -548,27 +624,40 @@ async function loadAssessment() {
   }
 }
 
-const RATING_LABELS = { 0: "N/A", 1: "Never", 2: "Rarely", 3: "Sometimes", 4: "Often", 5: "Always" };
+function renderRatingScale(){
+  const anchors=ANCHORS[activeInstrument.scaleId];
+  document.getElementById("ratingScaleDetails").innerHTML="<table>"+anchors.map((label,num)=>`<tr><td class="num">${num}</td><td>${escapeAttr(label)}</td></tr>`).join("")+"<tr><td>N/O</td><td>Not observed / insufficient opportunity or not applicable</td></tr></table>";
+}
 
 function renderForm() {
-  const grouped = {};
+  renderRatingScale();
+  const grouped = Object.create(null);
   domainOrder = [];
   for (const item of roadmapItems) {
-    if (!grouped[item.domain]) { grouped[item.domain] = {}; domainOrder.push(item.domain); }
+    if (!grouped[item.domain]) { grouped[item.domain] = Object.create(null); domainOrder.push(item.domain); }
     if (!grouped[item.domain][item.subdomain]) grouped[item.domain][item.subdomain] = [];
     grouped[item.domain][item.subdomain].push(item);
   }
 
   let html = "";
   for (const domain of domainOrder) {
-    html += `<div class="domain"><h2>${domain}</h2>`;
+    html += `<div class="domain"><h2>${escapeAttr(domain)}</h2>`;
     for (const subdomain of Object.keys(grouped[domain])) {
-      html += `<div class="subdomain"><h3>${subdomain}</h3>`;
+      html += `<div class="subdomain"><h3>${escapeAttr(subdomain)}</h3>`;
       for (const item of grouped[domain][subdomain]) {
         html += `<div class="item">
-          <span>${item.description}</span>
-          <div class="pills" data-id="${item.id}" data-domain="${escapeAttr(domain)}" data-subdomain="${escapeAttr(subdomain)}" data-value="">
-            ${[0,1,2,3,4,5].map(n => `<button type="button" class="pill" data-val="${n}" title="${n} - ${RATING_LABELS[n]}">${n}</button>`).join("")}
+          <div><span>${escapeAttr(item.description)}</span>
+            <div class="field-hint"><label><input type="checkbox" class="physicalFlag"> Physical safety</label> &nbsp; <label><input type="checkbox" class="socialFlag"> Social safety</label></div>
+            <details class="field-hint"><summary>Optional evidence and item feedback</summary>
+              <label>Evidence source <select class="evidenceSource"><option value="">Not specified</option><option value="direct">Direct observation</option><option value="informant">Informant report</option><option value="self">Self-report</option><option value="scenario">Structured scenario</option></select></label>
+              <label>Assistance <select class="assistance"><option value="">Not specified</option><option value="none">None</option><option value="self-managed-aid">Self-managed aid / accommodation</option><option value="adult-cue">Other-person cue</option><option value="adult-assistance">Other-person assistance</option><option value="mixed">Mixed</option></select></label>
+              <label>Skill importance <select class="importance"><option value="">Not rated</option><option value="1">Not important</option><option value="2">Somewhat important</option><option value="3">Important</option><option value="4">Very important</option></select></label>
+              <label>Item clarity <select class="clarity"><option value="">Not rated</option><option value="1">Unclear</option><option value="2">Somewhat unclear</option><option value="3">Mostly clear</option><option value="4">Clear</option></select></label>
+              ${activeContext.respondentRole==="clinician"?'<label>Item relevance <select class="relevance"><option value="">Not rated</option><option value="1">Not relevant</option><option value="2">Somewhat relevant</option><option value="3">Relevant</option><option value="4">Highly relevant</option></select></label>':""}
+            </details>
+          </div>
+          <div class="pills" role="group" aria-label="Item ${item.item} rating" data-id="${escapeAttr(item.id)}" data-domain="${escapeAttr(domain)}" data-subdomain="${escapeAttr(subdomain)}" data-value="">
+            ${[...ANCHORS[activeInstrument.scaleId].map((_,i)=>i),"N/O"].map(n => `<button type="button" class="pill" style="width:auto;min-width:34px;padding:0 5px" aria-pressed="false" data-val="${n}" title="${n==="N/O"?"Not observed":escapeAttr(ANCHORS[activeInstrument.scaleId][n])}">${n}</button>`).join("")}
           </div>
         </div>`;
       }
@@ -584,44 +673,47 @@ document.addEventListener("click", (e) => {
   if (!pill) return;
   const group = pill.closest(".pills");
   group.dataset.value = pill.dataset.val;
-  group.querySelectorAll(".pill").forEach(p => p.classList.toggle("active", p === pill));
+  group.querySelectorAll(".pill").forEach(p => {p.classList.toggle("active", p === pill);p.setAttribute("aria-pressed",String(p===pill));});
 });
 
 function escapeAttr(s) {
-  return String(s).replace(/"/g, "&quot;");
+  return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
 }
-
-function collectScores() {
-  const groups = document.querySelectorAll("#formBody .pills");
-  const bySubdomain = {};
-  let missing = 0;
-  groups.forEach(g => {
-    const domain = g.dataset.domain;
-    const subdomain = g.dataset.subdomain;
-    const key = domain + "||" + subdomain;
-    if (!bySubdomain[key]) bySubdomain[key] = { domain, subdomain, scores: [] };
-    if (g.dataset.value === "") { missing++; return; }
-    bySubdomain[key].scores.push(Number(g.dataset.value));
-  });
-  return { bySubdomain, missing };
+function collectScores(){
+ const groups=document.querySelectorAll("#formBody .pills");
+ const bySubdomain=new Map();
+ const responses=[];
+ for(const g of groups){
+  const item=roadmapItems.find(i=>i.id===g.dataset.id);
+  if(!item)throw new Error("Unknown item.");
+  const raw=g.dataset.value;
+  const normalized=normalizeRoadmapResponse(raw,activeInstrument.scaleId);
+  const wrapper=g.closest(".item");
+  const value=selector=>wrapper.querySelector(selector)?.value||null;
+  const feedback=selector=>value(selector)===null?null:Number(value(selector));
+  responses.push({itemId:item.id,itemNumber:item.item,responseStatus:normalized.status,score:normalized.score,physicalSafety:wrapper.querySelector(".physicalFlag").checked,socialSafety:wrapper.querySelector(".socialFlag").checked,evidenceSource:value(".evidenceSource"),assistance:value(".assistance"),importance:feedback(".importance"),clarity:feedback(".clarity"),clinicianRelevance:feedback(".relevance")});
+  const key=JSON.stringify([item.domain,item.subdomain]);
+  if(!bySubdomain.has(key))bySubdomain.set(key,{domain:item.domain,subdomain:item.subdomain,raws:[]});
+  bySubdomain.get(key).raws.push(raw);
+ }
+ if(responses.length!==80||new Set(responses.map(r=>r.itemId)).size!==80)throw new Error("Incomplete or duplicate item bank.");
+ const summary=[...bySubdomain.values()].map(g=>({domain:g.domain,subdomain:g.subdomain,...summarizeRoadmapResponses(g.raws,activeInstrument.scaleId)}));
+ return {responses,summary};
 }
-
+function formatScore(v){return v===null||v===undefined?"—":escapeAttr(v);}
+function summaryRows(summary){
+ return summary.map(s=>`<tr><td>${escapeAttr(s.domain)}</td><td>${escapeAttr(s.subdomain)}</td><td>${formatScore(s.total)}</td><td>${formatScore(s.mean)}</td><td>${s.observedCount===undefined?"Unknown":s.observedCount+"/"+s.itemCount}</td><td>${formatScore(s.notObservedCount)}</td><td>${formatScore(s.unansweredCount)}</td></tr>`).join("");
+}
 function reviewAssessment() {
-  const { bySubdomain, missing } = collectScores();
-  if (missing > 0 && !confirm(`${missing} item(s) are unscored and will be excluded from totals. Continue?`)) return;
-
-  lastSummary = Object.values(bySubdomain).map(s => {
-    const total = s.scores.reduce((a, b) => a + b, 0);
-    const mean = s.scores.length ? total / s.scores.length : 0;
-    return { domain: s.domain, subdomain: s.subdomain, total, mean: Math.round(mean * 100) / 100 };
-  });
-
-  document.getElementById("reviewBody").innerHTML = lastSummary.map(s =>
-    `<tr><td>${s.domain}</td><td>${s.subdomain}</td><td>${s.total}</td><td>${s.mean}</td></tr>`
-  ).join("");
-
+ try{
+  const {responses,summary}=collectScores();
+  const missing=responses.filter(r=>r.responseStatus==="unanswered").length;
+  if(missing&&!confirm(missing+" unanswered items will be recorded as unanswered, not zero. Continue?"))return;
+  lastResponses=responses; lastSummary=summary;
+  document.getElementById("reviewBody").innerHTML=summaryRows(summary);
   document.getElementById("assessment").classList.remove("active");
   document.getElementById("review").classList.add("active");
+ }catch(e){alert(e.message);}
 }
 
 function backToForm() {
@@ -630,29 +722,20 @@ function backToForm() {
 }
 
 async function submitAssessment() {
-  const licenseKey = document.getElementById("licenseKey").value.trim();
-  const clientId = document.getElementById("clientId").value.trim();
-  const assessorName = document.getElementById("assessorName").value.trim();
-  const pin = document.getElementById("startPin").value.trim();
-  const level = document.getElementById("level").value;
-  const assessmentRecord = `${clientId}-${level.replace(/\s+/g, "")}-${Date.now()}`;
-  const today = new Date().toISOString().slice(0, 10);
-
-  setStatus("submitStatus", "Submitting...", "loading");
-
-  try {
-    const res = await fetch(`${WORKER_URL}/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ licenseKey, clientId, assessorName, pin, level, assessmentRecord, today, summary: lastSummary })
-    });
-    const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error || "Submit failed");
-    setStatus("submitStatus", `Saved! AssessmentRecord: ${assessmentRecord}`, "success");
-    await showResults(licenseKey, clientId, assessorName, pin, level, assessmentRecord, today);
-  } catch (e) {
-    setStatus("submitStatus", "Error: " + e.message, "error");
-  }
+ const licenseKey=document.getElementById("licenseKey").value.trim(),clientId=document.getElementById("clientId").value.trim(),assessorName=document.getElementById("assessorName").value.trim(),pin=document.getElementById("startPin").value.trim();
+ if(!activeInstrument||lastResponses.length!==80){setStatus("submitStatus","Review a complete item bank before submission.","error");return;}
+ if(!pendingRecord)pendingRecord=crypto.randomUUID();
+ const btn=document.querySelector("#review button[onclick='submitAssessment()']");
+ if(btn)btn.disabled=true;
+ const today=new Date().toISOString().slice(0,10);
+ setStatus("submitStatus","Submitting versioned results...","loading");
+ try{
+  const response=await versionedRequest("/submit-versioned",{licenseKey,clientId,assessorName,pin,assessmentRecord:pendingRecord,today,...activeInstrument,...activeContext,items:lastResponses});
+  if(response.saved!==true||response.assessmentRecord!==pendingRecord||response.instrumentVersion!==activeInstrument.instrumentVersion||response.persistedItemCount!==80)throw new Error("No verified item-level persistence receipt; retain this request ID for retry.");
+  setStatus("submitStatus","Saved versioned assessment with 80 item records.","success");
+  await showResults(licenseKey,clientId,assessorName,pin,activeInstrument.level,pendingRecord,today);
+ }catch(e){setStatus("submitStatus",escapeAttr(e.message)+" Retry uses the same assessment ID; do not create another record.","error");}
+ finally{if(btn)btn.disabled=false;}
 }
 
 async function fetchAssessmentHistory(licenseKey, clientId, assessorName, pin) {
@@ -690,43 +773,41 @@ function statCard(icon, label, value) {
   return `<div class="stat-card"><i class="bi bi-${icon}"></i><div><div class="stat-label">${label}</div><div class="stat-value">${value}</div></div></div>`;
 }
 
+async function getVersionedHistory(auth) {
+ const response=await versionedRequest("/history-versioned",auth);
+ if(!Array.isArray(response.snapshots))throw new Error("Invalid history response.");
+ return response.snapshots.map(s=>{
+  const form=ROADMAP_FORMS[s.level];
+  if(!form || s.instrumentVersion!==form.version || s.scaleId!==form.scaleId || !Array.isArray(s.summary))throw new Error("Unrecognized versioned historical record.");
+  return {...s,summary:s.summary.map(x=>({...x}))};
+ });
+}
+async function allSnapshots(licenseKey,clientId,assessorName,pin) {
+ const domainMap=await getSubdomainDomainMap();
+ const legacy=groupByAssessmentRecord(await fetchAssessmentHistory(licenseKey,clientId,assessorName,pin));
+ const old=Object.keys(legacy).map(key=>({key,date:legacy[key].date,level:legacy[key].level,instrumentVersion:"legacy-unverified",scaleId:"legacy-frequency-1-5",summary:buildSummaryFromGroup(legacy[key],domainMap)}));
+ let current=[];
+ try {current=await getVersionedHistory({licenseKey,clientId,assessorName,pin});}catch(e){
+  // Legacy lookup is read-only and may continue when the new history service is not installed yet.
+  if(!old.length)throw e;
+  setStatus("lookupStatus","Showing historical legacy records only; versioned history unavailable.","info");
+ }
+ return [...old,...current].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+}
 async function showResults(licenseKey, clientId, assessorName, pin, level, assessmentRecord, today) {
   document.getElementById("resultsMeta").innerHTML =
-    statCard("person-badge-fill", "Client ID", clientId) +
+    statCard("person-badge-fill", "Client ID", escapeAttr(clientId)) +
     statCard("mortarboard-fill", "Level", level) +
-    statCard("clipboard-check-fill", "Assessor", assessorName) +
+    statCard("clipboard-check-fill", "Assessor", escapeAttr(assessorName)) +
     statCard("calendar3", "Date", today) +
     statCard("hash", "Assessment Record", assessmentRecord);
 
-  document.getElementById("resultsCurrentBody").innerHTML = lastSummary.map(s =>
-    `<tr><td>${s.domain}</td><td>${s.subdomain}</td><td>${s.total}</td><td>${s.mean}</td></tr>`
-  ).join("");
-
-  document.getElementById("comparisonSection").innerHTML = "";
-
-  try {
-    const domainMap = await getSubdomainDomainMap();
-    const recs = await fetchAssessmentHistory(licenseKey, clientId, assessorName, pin);
-    const fieldsList = recs.filter(f => f.AssessmentRecord !== assessmentRecord);
-    const byRecord = groupByAssessmentRecord(fieldsList);
-    const order = Object.keys(byRecord).sort((a, b) => (byRecord[a].date || "").localeCompare(byRecord[b].date || ""));
-
-    const snapshots = order.map(key => ({
-      key, date: byRecord[key].date, level: byRecord[key].level,
-      summary: buildSummaryFromGroup(byRecord[key], domainMap)
-    }));
-    snapshots.push({ key: assessmentRecord, date: today, level, summary: lastSummary });
-
-    setupCarousel("current", snapshots, snapshots.length - 1);
-
-    if (snapshots.length > 1) {
-      renderDomainTrend(snapshots, "comparisonSection", "currentTrend");
-    } else {
-      document.getElementById("comparisonSection").innerHTML = '<div class="alert alert-info"><i class="bi bi-info-circle-fill"></i><span>No previous assessments found for this client/assessor.</span></div>';
-    }
-  } catch (e) {
-    document.getElementById("comparisonSection").innerHTML = `<div class="alert alert-error"><i class="bi bi-exclamation-triangle-fill"></i><span>Could not load previous assessments: ${e.message}</span></div>`;
-  }
+  document.getElementById("resultsCurrentBody").innerHTML=summaryRows(lastSummary);
+  const current={key:assessmentRecord,date:today,...activeInstrument,summary:lastSummary};
+  let snapshots=[current];
+  try { snapshots=(await allSnapshots(licenseKey,clientId,assessorName,pin)).filter(s=>s.key!==assessmentRecord);snapshots.push(current); }catch(e){document.getElementById("comparisonSection").textContent="Current assessment saved. Historical records could not be retrieved.";}
+  setupCarousel("current",snapshots,snapshots.length-1);
+  renderDomainTrend(snapshots,"comparisonSection","currentTrend");
 
   document.getElementById("review").classList.remove("active");
   document.getElementById("results").classList.add("active");
@@ -774,27 +855,16 @@ async function lookupClient() {
   setStatus("lookupStatus", "Loading...", "loading");
 
   try {
-    const fieldsList = await fetchAssessmentHistory(licenseKey, clientId, assessorName, pin);
-    if (fieldsList.length === 0) {
-      setStatus("lookupStatus", "No matching records found for this Client ID / Assessor Name combination.", "error");
-      return;
-    }
-    setStatus("lookupStatus", "", null);
-
-    const domainMap = await getSubdomainDomainMap();
-    const byRecord = groupByAssessmentRecord(fieldsList);
-    const order = Object.keys(byRecord).sort((a, b) => (byRecord[a].date || "").localeCompare(byRecord[b].date || ""));
-    const snapshots = order.map(key => ({
-      key, date: byRecord[key].date, level: byRecord[key].level,
-      summary: buildSummaryFromGroup(byRecord[key], domainMap)
-    }));
+    const snapshots=await allSnapshots(licenseKey,clientId,assessorName,pin);
+    if(!snapshots.length){setStatus("lookupStatus","No matching records found.","error");return;}
+    setStatus("lookupStatus","",null);
 
     document.getElementById("lookupResults").innerHTML = `
       <div class="results-header">
         <h2><i class="bi bi-person-lines-fill"></i>Client Overview</h2>
         <div class="stat-grid">
-          ${statCard("person-badge-fill", "Client ID", clientId)}
-          ${statCard("clipboard-check-fill", "Assessor", assessorName)}
+          ${statCard("person-badge-fill", "Client ID", escapeAttr(clientId))}
+          ${statCard("clipboard-check-fill", "Assessor", escapeAttr(assessorName))}
           ${statCard("archive-fill", "Assessments On File", snapshots.length)}
         </div>
       </div>
@@ -802,7 +872,7 @@ async function lookupClient() {
       <div id="lookupNav" class="carousel-nav no-print"></div>
       <div class="chart-wrap"><canvas id="lookupWheel"></canvas></div>
       <div id="lookupWheelLegend" class="domain-legend"></div>
-      <div class="section-title"><h3><i class="bi bi-bar-chart-fill"></i> Subdomain Totals (0-25)</h3></div>
+      <div class="section-title"><h3><i class="bi bi-bar-chart-fill"></i> Subdomain means (selected scale)</h3></div>
       <div class="chart-wrap wide"><canvas id="lookupBar"></canvas></div>
       <div id="lookupComparisonSection"></div>
       <div class="btn-row no-print" style="margin-top:20px;">
@@ -836,7 +906,7 @@ function renderCarouselNav(prefix) {
   const snap = state.snapshots[state.index];
   nav.innerHTML = `
     <button class="secondary icon-btn" onclick="carouselStep('${prefix}', -1)" ${state.index <= 0 ? "disabled" : ""} title="Previous assessment"><i class="bi bi-chevron-left"></i></button>
-    <span style="font-weight:600;"><i class="bi bi-calendar-event"></i> ${snap.date || "—"} &mdash; ${snap.level || ""} (${state.index + 1} of ${state.snapshots.length})</span>
+    <span style="font-weight:600;"><i class="bi bi-calendar-event"></i> ${escapeAttr(snap.date || "—")} &mdash; ${escapeAttr(snap.level || "")} · ${escapeAttr(snap.instrumentVersion||"legacy-unverified")} (${state.index + 1} of ${state.snapshots.length})</span>
     <button class="secondary icon-btn" onclick="carouselStep('${prefix}', 1)" ${state.index >= state.snapshots.length - 1 ? "disabled" : ""} title="Next assessment"><i class="bi bi-chevron-right"></i></button>
   `;
 }
@@ -853,66 +923,16 @@ function carouselStep(prefix, dir) {
 function updateCarouselCharts(prefix) {
   const state = carouselState[prefix];
   const snap = state.snapshots[state.index];
-  renderWheelChart(prefix + "Wheel", prefix + "WheelLegend", snap.summary);
-  renderBarChart(prefix + "Bar", snap.summary);
+  const scale=ROADMAP_SCALES[snap.scaleId]||ROADMAP_SCALES["legacy-frequency-1-5"];
+  renderWheelChart(prefix + "Wheel", prefix + "WheelLegend", snap.summary,scale.max);
+  renderBarChart(prefix + "Bar", snap.summary,scale.max);
 }
 
 // ---- Domain total trend (0-100), independent of carousel position ----
-function domainTotalsFor(summary) {
-  const out = {};
-  summary.forEach(s => { out[s.domain] = (out[s.domain] || 0) + (s.total || 0); });
-  return out;
-}
-
+// Raw totals from unlike instruments or unknown historical coverage are not comparable.
 function renderDomainTrend(snapshots, containerId, canvasId) {
-  snapshots.forEach(s => { s.domainTotals = domainTotalsFor(s.summary); });
-  const domains = [...new Set(snapshots.flatMap(s => Object.keys(s.domainTotals)))];
-
-  const container = document.getElementById(containerId);
-  container.innerHTML = `
-    <div class="section-title"><h3><i class="bi bi-graph-up-arrow"></i> Domain Score Trend Over Time (Total 0-100)</h3></div>
-    <div class="chart-wrap wide"><canvas id="${canvasId}"></canvas></div>
-  `;
-
-  const POINT_STYLES = ["circle", "rectRot", "triangle", "rect", "star", "cross"];
-  const labels = snapshots.map(s => `${s.date} (${s.level})`);
-  const datasets = domains.map((domain, i) => {
-    const color = colorForDomain(domain);
-    return {
-      label: domain,
-      data: snapshots.map(s => s.domainTotals[domain] ?? null),
-      borderColor: color,
-      backgroundColor: hexToRgba(color, 0.12),
-      pointBackgroundColor: color,
-      pointBorderColor: "#fff",
-      pointBorderWidth: 2,
-      pointStyle: POINT_STYLES[i % POINT_STYLES.length],
-      pointRadius: 5,
-      pointHoverRadius: 7,
-      borderWidth: 3,
-      spanGaps: true,
-      tension: 0.35,
-      fill: true
-    };
-  });
-
-  destroyChart(canvasId);
-  const ctx = document.getElementById(canvasId).getContext("2d");
-  chartInstances[canvasId] = new Chart(ctx, {
-    type: "line",
-    data: { labels, datasets },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: { duration: 700, easing: "easeOutQuart" },
-      interaction: { mode: "index", intersect: false },
-      scales: {
-        y: { min: 0, max: 100, grid: { color: "#eef0f6" }, title: { display: true, text: "Domain Total (0-100)", font: { weight: 600 } } },
-        x: { grid: { display: false } }
-      },
-      plugins: { legend: { position: "bottom" } }
-    }
-  });
+ const c=document.getElementById(containerId);
+ c.textContent="Historical scores are retained as originally recorded. No longitudinal trend is calculated across version, scale or coverage differences. Use the assessment selector to inspect individual records.";
 }
 
 // ---- Chart builders ----
@@ -974,7 +994,7 @@ const quadrantBgPlugin = {
 };
 if (typeof Chart !== "undefined") Chart.register(quadrantBgPlugin);
 
-function renderWheelChart(canvasId, legendId, summary) {
+function renderWheelChart(canvasId, legendId, summary, maxScore=5) {
   const { ordered, groups } = buildOrderedSummary(summary);
   const labels = ordered.map(s => s.subdomain);
   const data = ordered.map(s => s.mean);
@@ -1005,7 +1025,7 @@ function renderWheelChart(canvasId, legendId, summary) {
       animation: { duration: 700, easing: "easeOutQuart" },
       scales: {
         r: {
-          min: 0, max: 5, ticks: { stepSize: 1, backdropColor: "transparent" },
+          min: 0, max: maxScore, ticks: { stepSize: 1, backdropColor: "transparent" },
           grid: { color: "#e7e9f0" }, angleLines: { color: "#e7e9f0" },
           pointLabels: { font: { size: 11, weight: 600 }, callback: (label) => shortSubdomainLabel(label) }
         }
@@ -1023,15 +1043,15 @@ function renderWheelChart(canvasId, legendId, summary) {
   const legendEl = document.getElementById(legendId);
   if (legendEl) {
     legendEl.innerHTML = groups.map(g =>
-      `<span><span class="swatch" style="background:${g.color}"></span>${g.domain}</span>`
+      `<span><span class="swatch" style="background:${g.color}"></span>${escapeAttr(g.domain)}</span>`
     ).join("");
   }
 }
 
-function renderBarChart(canvasId, summary) {
+function renderBarChart(canvasId, summary, maxScore=5) {
   const ordered = buildAlphaOrderedSummary(summary);
   const labels = ordered.map(s => s.subdomain);
-  const data = ordered.map(s => s.total);
+  const data = ordered.map(s => s.mean);
   const colors = ordered.map(s => colorForDomain(s.domain));
   const hoverColors = colors.map(c => hexToRgba(c, 0.75));
 
@@ -1042,7 +1062,7 @@ function renderBarChart(canvasId, summary) {
     data: {
       labels,
       datasets: [{
-        label: "Score Total",
+        label: "Mean Score",
         data,
         backgroundColor: colors,
         hoverBackgroundColor: hoverColors,
@@ -1056,7 +1076,7 @@ function renderBarChart(canvasId, summary) {
       maintainAspectRatio: false,
       animation: { duration: 700, easing: "easeOutQuart" },
       scales: {
-        y: { min: 0, max: 25, grid: { color: "#eef0f6" }, title: { display: true, text: "Total (0-25)", font: { weight: 600 } } },
+        y: { min: 0, max: maxScore, grid: { color: "#eef0f6" }, title: { display: true, text: "Mean score (selected scale)", font: { weight: 600 } } },
         x: {
           grid: { display: false },
           ticks: {
